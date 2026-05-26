@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>WebP 批量轉換 / Batch WebP Converter</title>
+<style>
+  :root {
+    --bg: #f7f8fa;
+    --card: #ffffff;
+    --border: #e5e7eb;
+    --text: #111827;
+    --muted: #6b7280;
+    --primary: #2563eb;
+    --primary-hover: #1d4ed8;
+    --primary-soft: #eff6ff;
+    --success: #10b981;
+    --danger: #ef4444;
+    --radius: 12px;
+    --shadow: 0 1px 3px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.04);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC",
+                 "Microsoft JhengHei", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+    min-height: 100vh;
+  }
+  .container {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 48px 24px 80px;
+  }
+  header { text-align: center; margin-bottom: 32px; }
+  h1 {
+    font-size: 28px;
+    font-weight: 700;
+    margin: 0 0 8px;
+    letter-spacing: -0.01em;
+  }
+  header .subtitle {
+    color: var(--muted);
+    font-size: 14px;
+    margin: 0;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 24px;
+    margin-bottom: 20px;
+  }
+  .dropzone {
+    border: 2px dashed var(--border);
+    border-radius: var(--radius);
+    padding: 48px 24px;
+    text-align: center;
+    cursor: pointer;
+    transition: all .15s ease;
+    background: var(--card);
+  }
+  .dropzone:hover, .dropzone.dragover {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+  }
+  .dropzone .icon {
+    width: 48px;
+    height: 48px;
+    margin: 0 auto 12px;
+    color: var(--primary);
+  }
+  .dropzone p {
+    margin: 4px 0;
+    color: var(--text);
+    font-weight: 500;
+  }
+  .dropzone .hint {
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 400;
+  }
+  #fileInput { display: none; }
+
+  .toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+  .toolbar .count {
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .btn {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: #fff;
+    color: var(--text);
+    border-radius: 8px;
+    padding: 8px 16px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all .15s ease;
+  }
+  .btn:hover:not(:disabled) { background: #f3f4f6; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn-primary {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--primary-hover);
+    border-color: var(--primary-hover);
+  }
+  .btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .file-list { list-style: none; padding: 0; margin: 0; }
+  .file-item {
+    display: grid;
+    grid-template-columns: 48px 1fr auto;
+    gap: 12px;
+    align-items: center;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    margin-bottom: 8px;
+    background: #fff;
+  }
+  .file-item .thumb {
+    width: 48px; height: 48px;
+    border-radius: 6px;
+    background: #f3f4f6;
+    object-fit: cover;
+  }
+  .file-meta { min-width: 0; }
+  .file-name {
+    font-weight: 500;
+    font-size: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .file-size {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .file-size .saved { color: var(--success); font-weight: 500; }
+  .status {
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: #f3f4f6;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .status.done { background: #ecfdf5; color: var(--success); }
+  .status.error { background: #fef2f2; color: var(--danger); }
+  .status.processing { background: var(--primary-soft); color: var(--primary); }
+  .empty {
+    text-align: center;
+    color: var(--muted);
+    padding: 32px 16px;
+    font-size: 14px;
+  }
+  footer {
+    text-align: center;
+    color: var(--muted);
+    font-size: 12px;
+    margin-top: 24px;
+  }
+  @media (max-width: 480px) {
+    .container { padding: 24px 16px 48px; }
+    h1 { font-size: 22px; }
+    .dropzone { padding: 32px 16px; }
+  }
+</style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>WebP 批量轉換 · Batch WebP Converter</h1>
+      <p class="subtitle">在瀏覽器中將圖片轉成 WebP，檔案不會上傳到伺服器<br/>Convert images to WebP right in your browser — nothing leaves your device</p>
+    </header>
+
+    <div class="card">
+      <label for="fileInput" class="dropzone" id="dropzone">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="17 8 12 3 7 8"/>
+          <line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+        <p>點此或拖曳圖片到這裡 · Click or drop images here</p>
+        <p class="hint">支援 JPG / PNG / GIF / BMP · Supports JPG, PNG, GIF, BMP</p>
+      </label>
+      <input type="file" id="fileInput" accept="image/*" multiple />
+    </div>
+
+    <div class="card" id="listCard">
+      <div class="toolbar">
+        <div class="count" id="fileCount">尚未選擇檔案 · No files selected</div>
+        <div class="btn-group">
+          <button class="btn" id="clearBtn" disabled>清空 · Clear</button>
+          <button class="btn" id="downloadAllBtn" disabled>下載全部 · Download all</button>
+          <button class="btn btn-primary" id="convertBtn" disabled>開始轉換 · Convert</button>
+        </div>
+      </div>
+      <ul class="file-list" id="fileList">
+        <li class="empty" id="emptyState">尚未加入圖片 · No images added yet</li>
+      </ul>
+    </div>
+
+    <footer>
+      Powered by Canvas API · 所有轉換在瀏覽器本地完成 · All processing happens locally in your browser
+    </footer>
+  </div>
+
+<script>
+(function () {
+  const dropzone = document.getElementById('dropzone');
+  const fileInput = document.getElementById('fileInput');
+  const fileList = document.getElementById('fileList');
+  const emptyState = document.getElementById('emptyState');
+  const fileCount = document.getElementById('fileCount');
+  const clearBtn = document.getElementById('clearBtn');
+  const convertBtn = document.getElementById('convertBtn');
+  const downloadAllBtn = document.getElementById('downloadAllBtn');
+
+  /** @type {{id:number,file:File,blob?:Blob,url?:string,status:string,error?:string}[]} */
+  let items = [];
+  let nextId = 1;
+
+  function formatSize(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / 1024 / 1024).toFixed(2) + ' MB';
+  }
+
+  function updateToolbar() {
+    const hasFiles = items.length > 0;
+    const allDone = hasFiles && items.every(i => i.status === 'done' || i.status === 'error');
+    const anyDone = items.some(i => i.status === 'done');
+
+    clearBtn.disabled = !hasFiles;
+    convertBtn.disabled = !hasFiles || items.every(i => i.status === 'done' || i.status === 'processing');
+    downloadAllBtn.disabled = !anyDone;
+
+    if (!hasFiles) {
+      fileCount.textContent = '尚未選擇檔案 · No files selected';
+      emptyState.style.display = '';
+    } else {
+      const doneCount = items.filter(i => i.status === 'done').length;
+      fileCount.textContent =
+        `共 ${items.length} 張，已轉換 ${doneCount} 張 · ${doneCount} of ${items.length} converted`;
+      emptyState.style.display = 'none';
+    }
+  }
+
+  function renderItem(item) {
+    const li = document.createElement('li');
+    li.className = 'file-item';
+    li.dataset.id = item.id;
+
+    const img = document.createElement('img');
+    img.className = 'thumb';
+    img.alt = '';
+    img.src = URL.createObjectURL(item.file);
+
+    const meta = document.createElement('div');
+    meta.className = 'file-meta';
+    const name = document.createElement('div');
+    name.className = 'file-name';
+    name.textContent = item.file.name.replace(/\.[^.]+$/, '') + '.webp';
+    const size = document.createElement('div');
+    size.className = 'file-size';
+    size.textContent = `原始 / Original ${formatSize(item.file.size)}`;
+    meta.appendChild(name);
+    meta.appendChild(size);
+
+    const status = document.createElement('span');
+    status.className = 'status';
+    status.textContent = '等待中 · Pending';
+
+    li.appendChild(img);
+    li.appendChild(meta);
+    li.appendChild(status);
+    fileList.appendChild(li);
+  }
+
+  function updateItemUI(item) {
+    const li = fileList.querySelector(`[data-id="${item.id}"]`);
+    if (!li) return;
+    const status = li.querySelector('.status');
+    const size = li.querySelector('.file-size');
+    status.classList.remove('done', 'error', 'processing');
+    if (item.status === 'processing') {
+      status.classList.add('processing');
+      status.textContent = '轉換中 · Converting…';
+    } else if (item.status === 'done') {
+      status.classList.add('done');
+      status.innerHTML = '<a href="' + item.url + '" download="' +
+        item.file.name.replace(/\.[^.]+$/, '') + '.webp" style="color:inherit;text-decoration:none;">下載 · Download</a>';
+      const saved = item.file.size - item.blob.size;
+      const pct = item.file.size ? Math.round(saved / item.file.size * 100) : 0;
+      size.innerHTML = `WebP ${formatSize(item.blob.size)} · ` +
+        `<span class="saved">節省 ${pct}% · saved ${pct}%</span>`;
+    } else if (item.status === 'error') {
+      status.classList.add('error');
+      status.textContent = '失敗 · Failed';
+      size.textContent = item.error || '轉換失敗 · Conversion failed';
+    } else {
+      status.textContent = '等待中 · Pending';
+    }
+  }
+
+  function addFiles(fileListLike) {
+    const files = Array.from(fileListLike).filter(f => f.type.startsWith('image/'));
+    files.forEach(file => {
+      const item = { id: nextId++, file, status: 'pending' };
+      items.push(item);
+      renderItem(item);
+    });
+    updateToolbar();
+  }
+
+  function clearAll() {
+    items.forEach(i => { if (i.url) URL.revokeObjectURL(i.url); });
+    items = [];
+    fileList.querySelectorAll('.file-item').forEach(el => el.remove());
+    updateToolbar();
+  }
+
+  function convertOne(item) {
+    return new Promise((resolve) => {
+      item.status = 'processing';
+      updateItemUI(item);
+
+      const url = URL.createObjectURL(item.file);
+      const img = new Image();
+      img.onload = function () {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          URL.revokeObjectURL(url);
+          canvas.toBlob(function (blob) {
+            if (!blob) {
+              item.status = 'error';
+              item.error = '此瀏覽器不支援 WebP · WebP not supported';
+              updateItemUI(item);
+              return resolve();
+            }
+            item.blob = blob;
+            item.url = URL.createObjectURL(blob);
+            item.status = 'done';
+            updateItemUI(item);
+            resolve();
+          }, 'image/webp', 0.9);
+        } catch (err) {
+          URL.revokeObjectURL(url);
+          item.status = 'error';
+          item.error = err.message;
+          updateItemUI(item);
+          resolve();
+        }
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        item.status = 'error';
+        item.error = '無法讀取圖片 · Cannot read image';
+        updateItemUI(item);
+        resolve();
+      };
+      img.src = url;
+    });
+  }
+
+  async function convertAll() {
+    convertBtn.disabled = true;
+    const pending = items.filter(i => i.status === 'pending' || i.status === 'error');
+    // Process sequentially to avoid memory spikes on large batches
+    for (const item of pending) {
+      await convertOne(item);
+      updateToolbar();
+    }
+    updateToolbar();
+  }
+
+  function downloadAll() {
+    const done = items.filter(i => i.status === 'done');
+    done.forEach((item, idx) => {
+      // Stagger to avoid browser blocking multiple downloads
+      setTimeout(() => {
+        const a = document.createElement('a');
+        a.href = item.url;
+        a.download = item.file.name.replace(/\.[^.]+$/, '') + '.webp';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }, idx * 150);
+    });
+  }
+
+  // Events
+  fileInput.addEventListener('change', e => {
+    addFiles(e.target.files);
+    fileInput.value = '';
+  });
+
+  ['dragenter', 'dragover'].forEach(ev =>
+    dropzone.addEventListener(ev, e => {
+      e.preventDefault(); e.stopPropagation();
+      dropzone.classList.add('dragover');
+    })
+  );
+  ['dragleave', 'drop'].forEach(ev =>
+    dropzone.addEventListener(ev, e => {
+      e.preventDefault(); e.stopPropagation();
+      dropzone.classList.remove('dragover');
+    })
+  );
+  dropzone.addEventListener('drop', e => {
+    if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files);
+  });
+
+  clearBtn.addEventListener('click', clearAll);
+  convertBtn.addEventListener('click', convertAll);
+  downloadAllBtn.addEventListener('click', downloadAll);
+
+  updateToolbar();
+})();
+</script>
+</body>
+</html>

@@ -83,7 +83,37 @@
     font-size: 13px;
     font-weight: 400;
   }
-  #fileInput { display: none; }
+  #fileInput, #folderInput { display: none; }
+  .dropzone .folder-link {
+    color: var(--primary);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    text-decoration: underline;
+  }
+
+  /* Full-window drag overlay */
+  #dragOverlay {
+    position: fixed;
+    inset: 0;
+    z-index: 999;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(37, 99, 235, .08);
+    backdrop-filter: blur(2px);
+    pointer-events: none;
+  }
+  #dragOverlay.active { display: flex; }
+  #dragOverlay .overlay-box {
+    border: 3px dashed var(--primary);
+    border-radius: var(--radius);
+    background: var(--primary-soft);
+    color: var(--primary);
+    font-size: 20px;
+    font-weight: 600;
+    padding: 48px 64px;
+  }
 
   .toolbar {
     display: flex;
@@ -198,10 +228,12 @@
           <polyline points="17 8 12 3 7 8"/>
           <line x1="12" y1="3" x2="12" y2="15"/>
         </svg>
-        <p>點此或拖曳圖片到這裡 · Click or drop images here</p>
+        <p>點此或拖曳圖片／資料夾到視窗任意位置 · Click or drop images / folders anywhere</p>
         <p class="hint">支援 JPG / PNG / GIF / BMP · Supports JPG, PNG, GIF, BMP</p>
+        <p class="hint"><span class="folder-link" id="folderLink">或點此選擇整個資料夾 · Or select a folder</span></p>
       </label>
       <input type="file" id="fileInput" accept="image/*" multiple />
+      <input type="file" id="folderInput" webkitdirectory multiple />
     </div>
 
     <div class="card" id="listCard">
@@ -209,7 +241,7 @@
         <div class="count" id="fileCount">尚未選擇檔案 · No files selected</div>
         <div class="btn-group">
           <button class="btn" id="clearBtn" disabled>清空 · Clear</button>
-          <button class="btn" id="downloadAllBtn" disabled>下載全部 · Download all</button>
+          <button class="btn" id="downloadAllBtn" disabled>下載 ZIP · Download ZIP</button>
           <button class="btn btn-primary" id="convertBtn" disabled>開始轉換 · Convert</button>
         </div>
       </div>
@@ -218,15 +250,21 @@
       </ul>
     </div>
 
+    <div id="dragOverlay"><div class="overlay-box">放開以加入圖片 · Drop to add images</div></div>
+
     <footer>
       Powered by Canvas API · 所有轉換在瀏覽器本地完成 · All processing happens locally in your browser
     </footer>
   </div>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 (function () {
   const dropzone = document.getElementById('dropzone');
   const fileInput = document.getElementById('fileInput');
+  const folderInput = document.getElementById('folderInput');
+  const folderLink = document.getElementById('folderLink');
+  const dragOverlay = document.getElementById('dragOverlay');
   const fileList = document.getElementById('fileList');
   const emptyState = document.getElementById('emptyState');
   const fileCount = document.getElementById('fileCount');
@@ -321,10 +359,17 @@
     }
   }
 
+  const IMAGE_EXT = /\.(jpe?g|png|gif|bmp|webp|avif|tiff?)$/i;
+  function isImageFile(f) {
+    return f.type.startsWith('image/') || IMAGE_EXT.test(f.name);
+  }
+
   function addFiles(fileListLike) {
-    const files = Array.from(fileListLike).filter(f => f.type.startsWith('image/'));
+    const files = Array.from(fileListLike).filter(isImageFile);
     files.forEach(file => {
-      const item = { id: nextId++, file, status: 'pending' };
+      const relPath = (file._relPath || file.webkitRelativePath || file.name)
+        .replace(/\.[^.]+$/, '') + '.webp';
+      const item = { id: nextId++, file, relPath, status: 'pending' };
       items.push(item);
       renderItem(item);
     });
@@ -396,19 +441,88 @@
     updateToolbar();
   }
 
-  function downloadAll() {
+  async function downloadAll() {
     const done = items.filter(i => i.status === 'done');
-    done.forEach((item, idx) => {
-      // Stagger to avoid browser blocking multiple downloads
-      setTimeout(() => {
-        const a = document.createElement('a');
-        a.href = item.url;
-        a.download = item.file.name.replace(/\.[^.]+$/, '') + '.webp';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-      }, idx * 150);
+    if (!done.length) return;
+
+    downloadAllBtn.disabled = true;
+    const originalText = downloadAllBtn.textContent;
+    downloadAllBtn.textContent = '打包中 · Zipping…';
+
+    try {
+      const zip = new JSZip();
+      const usedPaths = new Set();
+      done.forEach(item => {
+        let path = item.relPath || item.file.name.replace(/\.[^.]+$/, '') + '.webp';
+        // Avoid collisions inside the zip
+        if (usedPaths.has(path)) {
+          let n = 1;
+          const base = path.replace(/\.webp$/, '');
+          while (usedPaths.has(`${base} (${n}).webp`)) n++;
+          path = `${base} (${n}).webp`;
+        }
+        usedPaths.add(path);
+        zip.file(path, item.blob);
+      });
+
+      const blob = await zip.generateAsync({ type: 'blob' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'webp_converted.zip';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    } finally {
+      downloadAllBtn.textContent = originalText;
+      downloadAllBtn.disabled = false;
+    }
+  }
+
+  // --- Folder traversal (webkitGetAsEntry) ---
+  function readAllEntries(reader) {
+    // readEntries returns at most ~100 entries per call; loop until empty
+    return new Promise(resolve => {
+      const all = [];
+      (function readBatch() {
+        reader.readEntries(entries => {
+          if (!entries.length) return resolve(all);
+          all.push(...entries);
+          readBatch();
+        }, () => resolve(all));
+      })();
     });
+  }
+
+  async function collectFilesFromEntry(entry, out, path) {
+    if (entry.isFile) {
+      await new Promise(resolve => {
+        entry.file(f => {
+          try { f._relPath = path ? path + '/' + f.name : f.name; } catch (e) {}
+          out.push(f);
+          resolve();
+        }, resolve);
+      });
+    } else if (entry.isDirectory) {
+      const dirPath = path ? path + '/' + entry.name : entry.name;
+      const entries = await readAllEntries(entry.createReader());
+      for (const child of entries) await collectFilesFromEntry(child, out, dirPath);
+    }
+  }
+
+  async function handleDrop(dataTransfer) {
+    const out = [];
+    const dtItems = dataTransfer.items;
+    if (dtItems && dtItems.length && dtItems[0].webkitGetAsEntry) {
+      const entries = [];
+      for (const it of dtItems) {
+        const entry = it.webkitGetAsEntry && it.webkitGetAsEntry();
+        if (entry) entries.push(entry);
+      }
+      for (const entry of entries) await collectFilesFromEntry(entry, out);
+    }
+    if (!out.length && dataTransfer.files) out.push(...dataTransfer.files);
+    addFiles(out);
   }
 
   // Events
@@ -416,21 +530,38 @@
     addFiles(e.target.files);
     fileInput.value = '';
   });
+  folderInput.addEventListener('change', e => {
+    addFiles(e.target.files);
+    folderInput.value = '';
+  });
+  folderLink.addEventListener('click', e => {
+    e.preventDefault(); e.stopPropagation();
+    folderInput.click();
+  });
 
-  ['dragenter', 'dragover'].forEach(ev =>
-    dropzone.addEventListener(ev, e => {
-      e.preventDefault(); e.stopPropagation();
-      dropzone.classList.add('dragover');
-    })
-  );
-  ['dragleave', 'drop'].forEach(ev =>
-    dropzone.addEventListener(ev, e => {
-      e.preventDefault(); e.stopPropagation();
+  // Whole-window drag & drop
+  let dragDepth = 0;
+  window.addEventListener('dragenter', e => {
+    e.preventDefault();
+    dragDepth++;
+    dragOverlay.classList.add('active');
+    dropzone.classList.add('dragover');
+  });
+  window.addEventListener('dragover', e => e.preventDefault());
+  window.addEventListener('dragleave', e => {
+    e.preventDefault();
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) {
+      dragOverlay.classList.remove('active');
       dropzone.classList.remove('dragover');
-    })
-  );
-  dropzone.addEventListener('drop', e => {
-    if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files);
+    }
+  });
+  window.addEventListener('drop', e => {
+    e.preventDefault();
+    dragDepth = 0;
+    dragOverlay.classList.remove('active');
+    dropzone.classList.remove('dragover');
+    if (e.dataTransfer) handleDrop(e.dataTransfer);
   });
 
   clearBtn.addEventListener('click', clearAll);
